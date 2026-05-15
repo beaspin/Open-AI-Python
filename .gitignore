@@ -1,0 +1,15 @@
+# Python environments
+.venv/
+env/
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Local tooling
+.pw_profile/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
