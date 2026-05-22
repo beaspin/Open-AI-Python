@@ -1,21 +1,36 @@
 """
 PDP URL Analysis Agent — Streamlit Interface
 =============================================
-Interfaccia web per l'agente PDP con Streamlit.
+Web interface for the PDP agent with Streamlit.
 
 Setup:
-  1. pip install streamlit openai pandas openpyxl python-dotenv
-  2. Crea un file .env con: OPENAI_API_KEY=sk-proj-...
-  3. Metti il file Excel nella stessa cartella
-  4. streamlit run pdp_agent_streamlit.py
+    1. pip install streamlit openai pandas openpyxl python-dotenv
+    2. Create a .env file with: OPENAI_API_KEY=sk-proj-...
+    3. Put the Excel file in the same folder
+    4. streamlit run pdp_agent_streamlit.py
 """
 
 import os
 import json
+import sys
 import pandas as pd
 import streamlit as st
 from openai import OpenAI
 from dotenv import load_dotenv
+
+
+def _ensure_streamlit_runtime() -> None:
+    """Avoid noisy bare-mode warnings when the script is launched with plain python."""
+    launcher = os.path.basename(sys.argv[0]).lower()
+    if __name__ == "__main__" and "streamlit" not in launcher:
+        print(
+            "Questo file va avviato con Streamlit, non con python.\n"
+            "Esegui: streamlit run pdp_agent_streamlit.py"
+        )
+        sys.exit(0)
+
+
+_ensure_streamlit_runtime()
 
 # ── Configurazione ─────────────────────────────────────────────────────────────
 
@@ -23,36 +38,36 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(SCRIPT_DIR, ".env"))
 load_dotenv(os.path.join(SCRIPT_DIR, "env"), override=False)
 
-EXCEL_FILE = os.path.join(SCRIPT_DIR, "PDP_URL_Analysis_with_Images.xlsx")
+EXCEL_FILE = os.path.join(SCRIPT_DIR, "PDP_URL_Analysis_Results.xlsx")
 
 BOOL_COLS = [
-    "Prodotto ordinabile?", "Titolo prodotto (H1)?", "Immagine principale?",
-    "Immagine alta risoluzione?", "Immagini secondarie?", "Immagine 360°?",
-    "Video prodotto?", "Bullet points?", "Descrizione prodotto?",
-    "Specifiche tecniche?", "Rich Content?", "Recensioni / Rating?",
-    "Branding Microsoft?", "Mobile ottimizzato?", "Cross-sell?"
+    "Is this product available for order?", "Is product title correct?", "Is main product image correct?",
+    "Is main product image high-res?", "Secondary images present?", "Is there a 360° spin image?",
+    "MS product-related videos exist?", "Are product bullet points present?", "Product description on PDP?",
+    "Are product specs available?", "Is Rich Content available?", "Product reviews on PDP?",
+    "Use of MS assets / branding?", "Retailer site optimized for mobile?", "Cross-sell / recommended products on PDP?"
 ]
 
 SUGGESTIONS = [
-    "Quali sono i 5 partner con i PDP peggiori e cosa manca?",
-    "Analizza i gap critici per la categoria Surface",
-    "Quali paesi hanno i problemi più gravi di ordinabilità?",
-    "Confronta Expert DACH vs Euronics DACH",
-    "Dove manca completamente il Rich Content?",
-    "Quali URL hanno errori HTTP critici da correggere subito?",
-    "Dammi una priorità di intervento per il team",
+    "Which are the 5 partners with the worst PDPs and what is missing?",
+    "Analyze the critical gaps for the Surface category",
+    "Which countries have the most severe orderability issues?",
+    "Compare Expert DACH vs Euronics DACH",
+    "Where is Rich Content completely missing?",
+    "Which URLs have critical HTTP errors to fix immediately?",
+    "Give me a priority list of actions for the team",
 ]
 
-SYSTEM_PROMPT = """Sei un analista senior di e-commerce specializzato in retail EMEA per Microsoft.
-Hai accesso a un'analisi completa delle Product Detail Page (PDP) di 42 partner retailer in 18 paesi.
+SYSTEM_PROMPT = """You are a senior e-commerce analyst specialized in EMEA retail for Microsoft.
+You have access to a comprehensive analysis of Product Detail Pages (PDP) from 42 partner retailers in 18 countries.
 
-Il tuo compito è rispondere a domande sui dati in modo preciso, actionable e conciso.
-Quando hai dati sufficienti nel contesto, rispondi direttamente.
-Quando noti pattern critici, evidenziali con priorità chiara.
-Rispondi sempre in italiano.
-Usa bullet point per liste, ma mantieni il testo scorrevole per le analisi.
+Your task is to answer questions about the data in a precise, actionable, and concise way.
+When you have enough data in context, answer directly.
+When you notice critical patterns, highlight them with clear priority.
+Always answer in English.
+Use bullet points for lists, but keep the text flowing for analysis.
 
-DATI DISPONIBILI:
+AVAILABLE DATA:
 {data_summary}
 """
 
@@ -100,87 +115,67 @@ def build_data_summary(filepath: str) -> str:
 === DATASET PDP ANALYSIS — EMEA ===
 
 OVERVIEW:
-- SKU totali: {total}
-- SKU accessibili (esclusi BLOCKED/404): {n_acc}
-- Partner: {df['Partner Name'].nunique()}
-- Paesi: {df['Country'].nunique()} ({', '.join(sorted(df['Country'].unique()))})
-- Categorie: {', '.join(sorted(df['Product Category'].unique()))}
+- Total SKUs: {total}
+- Accessible SKUs (excl. BLOCKED/404): {n_acc}
+- Partners: {df['Partner Name'].nunique()}
+- Countries: {df['Country'].nunique()} ({', '.join(sorted(df['Country'].unique()))})
+- Categories: {', '.join(sorted(df['Product Category'].unique()))}
 
-DISTRIBUZIONE HTTP:
+HTTP DISTRIBUTION:
 {json.dumps(http_dist, indent=2)}
 
-COPERTURA ATTRIBUTI (su {n_acc} SKU accessibili):
+ATTRIBUTE COMPLETION RATES (accessible SKUs only):
+{json.dumps(attr_stats, indent=2)}
+
+PARTNER SCORES (avg % of attributes = Y), sorted worst→best:
+{json.dumps(partner_scores, indent=2)}
+
+COUNTRY AVERAGE SCORES:
+{json.dumps(country_summary, indent=2)}
+
+CATEGORY AVERAGE SCORES:
+{json.dumps(cat_summary, indent=2)}
 """
-    for col, stats in attr_stats.items():
-        summary += f"  - {col}: {stats['Y']} Y ({stats['pct']}%) | {stats['N']} N\n"
-
-    summary += "\nSCORE QUALITÀ PER PAESE:\n"
-    for country, score in sorted(country_summary.items(), key=lambda x: x[1]):
-        summary += f"  - {country}: {score}%\n"
-
-    summary += "\nSCORE QUALITÀ PER CATEGORIA:\n"
-    for cat, score in sorted(cat_summary.items(), key=lambda x: x[1]):
-        summary += f"  - {cat}: {score}%\n"
-
-    summary += "\nBOTTOM 10 PARTNER:\n"
-    for p in partner_scores[:10]:
-        summary += f"  - {p['partner']} ({p['country']}): {p['score']}% — {p['sku']} SKU\n"
-
-    summary += "\nTOP 10 PARTNER:\n"
-    for p in partner_scores[-10:]:
-        summary += f"  - {p['partner']} ({p['country']}): {p['score']}% — {p['sku']} SKU\n"
-
     return summary
 
 
-def get_row_details(df: pd.DataFrame, query: str) -> str:
+# ── Agent ──────────────────────────────────────────────────────────────────────
+
+def ask_agent(query: str, data_summary: str, df: pd.DataFrame) -> tuple[str, int, int]:
+    """Send a query to the OpenAI agent and return (answer, prompt_tokens, completion_tokens)."""
+    api_key = st.session_state.get("api_key") or os.getenv("OPENAI_API_KEY")
+    client = OpenAI(api_key=api_key)
+
+    system = SYSTEM_PROMPT.format(data_summary=data_summary)
+
+    # Build message history
+    messages = [{"role": "system", "content": system}]
+    for msg in st.session_state.chat_history:
+        messages.append({"role": msg["role"], "content": msg["content"]})
+
+    # Inject a small raw-data slice relevant to the query for grounding
     query_lower = query.lower()
-    for partner in df["Partner Name"].unique():
-        if partner.lower() in query_lower:
-            return df[df["Partner Name"] == partner].to_string(index=False, max_cols=20)
-    for country in df["Country"].unique():
-        if country.lower() in query_lower:
-            return df[df["Country"] == country].to_string(index=False, max_cols=20)
-    for cat in df["Product Category"].unique():
-        if cat.lower() in query_lower:
-            return df[df["Product Category"] == cat].to_string(index=False, max_cols=20)
-    return df.head(20).to_string(index=False, max_cols=20)
+    relevant_cols = ["Partner Name", "Country", "Product Category", "HTTP pre-check", "Prodotto ordinabile?"] + BOOL_COLS
+    available_cols = [c for c in relevant_cols if c in df.columns]
+    raw_slice = df[available_cols].head(50).to_csv(index=False)
+    enriched_query = f"{query}\n\n[Dati grezzi — prime 50 righe CSV per verifica]\n{raw_slice}"
 
-
-# ── OpenAI ────────────────────────────────────────────────────────────────────
-
-def get_openai_client() -> OpenAI:
-    api_key = os.getenv("OPENAI_API_KEY") or st.session_state.get("api_key", "")
-    if not api_key:
-        st.error("⚠️ OPENAI_API_KEY non trovata. Inseriscila nella sidebar.")
-        st.stop()
-    return OpenAI(api_key=api_key)
-
-
-def ask_agent(user_message: str, data_summary: str, df: pd.DataFrame) -> tuple[str, int, int]:
-    client = get_openai_client()
-
-    enriched = user_message
-    detail_keywords = ["dettaglio", "elenca", "quali url", "lista", "mostra", "sku specifici"]
-    if any(kw in user_message.lower() for kw in detail_keywords):
-        row_data = get_row_details(df, user_message)
-        enriched = f"{user_message}\n\n[Dati grezzi rilevanti:]\n{row_data}"
-
-    messages = [{"role": "system", "content": SYSTEM_PROMPT.format(data_summary=data_summary)}]
-    messages += st.session_state.chat_history
-    messages.append({"role": "user", "content": enriched})
+    messages.append({"role": "user", "content": enriched_query})
 
     response = client.chat.completions.create(
         model=st.session_state.get("model", "gpt-4o-mini"),
         messages=messages,
-        temperature=0.3,
+        temperature=0.2,
         max_tokens=1500,
     )
+
     answer = response.choices[0].message.content
-    return answer, response.usage.prompt_tokens, response.usage.completion_tokens
+    prompt_tok = response.usage.prompt_tokens
+    completion_tok = response.usage.completion_tokens
+    return answer, prompt_tok, completion_tok
 
 
-# ── Streamlit UI ───────────────────────────────────────────────────────────────
+# ── Page config ────────────────────────────────────────────────────────────────
 
 st.set_page_config(
     page_title="PDP Agent — EMEA Microsoft",
@@ -191,7 +186,7 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    /* Nascondi header Streamlit */
+    /* Hide Streamlit header */
     #MainMenu, footer, header {visibility: hidden;}
 
     /* Font e colori */
@@ -334,7 +329,7 @@ with st.sidebar:
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 st.markdown('<div class="pdp-title">📊 PDP Analysis Agent</div>', unsafe_allow_html=True)
-st.markdown('<div class="pdp-subtitle">EMEA Microsoft — Analisi Product Detail Page</div>', unsafe_allow_html=True)
+st.markdown('<div class="pdp-subtitle">EMEA Microsoft — Product Detail Page Analysis</div>', unsafe_allow_html=True)
 
 excel_path = st.session_state.get("excel_path")
 
@@ -370,7 +365,7 @@ with chat_container:
 
 # Input
 pending = st.session_state.pop("pending_input", "")
-user_input = st.chat_input("Fai una domanda sui dati PDP…")
+user_input = st.chat_input("Ask a question about the PDP data…")
 
 if user_input or pending:
     query = pending or user_input
